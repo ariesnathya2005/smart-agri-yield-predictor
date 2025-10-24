@@ -1,0 +1,141 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  database:
+    image: timescale/timescaledb:latest-pg14
+    container_name: agri-database
+    environment:
+      POSTGRES_DB: smart_agri
+      POSTGRES_USER: agri_user
+      POSTGRES_PASSWORD: agri_pass_2024
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agri_user"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - agri-network
+
+  # Backend API
+  backend:
+    build:
+      context: .
+      dockerfile: src/backend/Dockerfile
+    container_name: agri-backend
+    environment:
+      DATABASE_URL: postgresql://agri_user:agri_pass_2024@database:5432/smart_agri
+      MODEL_PATH: /app/src/ml/artifacts/yield_model.pt
+      METADATA_PATH: /app/src/ml/artifacts/model_metadata.pkl
+    volumes:
+      - ./src/ml/artifacts:/app/src/ml/artifacts:ro
+    ports:
+      - "8000:8000"
+    depends_on:
+      database:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      - agri-network
+
+  # Frontend Dashboard
+  frontend:
+    build:
+      context: src/frontend/yield-dashboard
+      dockerfile: Dockerfile
+    container_name: agri-frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      - agri-network
+
+  # MLflow Tracking Server (Optional)
+  mlflow:
+    image: python:3.11-slim
+    container_name: agri-mlflow
+    command: >
+      bash -c "pip install mlflow psycopg2-binary &&
+               mlflow server --host 0.0.0.0 --port 5000
+               --backend-store-uri postgresql://agri_user:agri_pass_2024@database:5432/smart_agri
+               --default-artifact-root /mlflow/artifacts"
+    volumes:
+      - mlflow_data:/mlflow/artifacts
+    ports:
+      - "5000:5000"
+    depends_on:
+      database:
+        condition: service_healthy
+    networks:
+      - agri-network
+
+  # Prometheus Monitoring
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: agri-prometheus
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+    ports:
+      - "9090:9090"
+    networks:
+      - agri-network
+
+  # Grafana Dashboard
+  grafana:
+    image: grafana/grafana:latest
+    container_name: agri-grafana
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "3001:3000"
+    depends_on:
+      - prometheus
+    networks:
+      - agri-network
+
+  # Node Exporter for system metrics
+  node-exporter:
+    image: prom/node-exporter:latest
+    container_name: agri-node-exporter
+    ports:
+      - "9100:9100"
+    networks:
+      - agri-network
+
+volumes:
+  postgres_data:
+    driver: local
+  mlflow_data:
+    driver: local
+  prometheus_data:
+    driver: local
+  grafana_data:
+    driver: local
+
+networks:
+  agri-network:
+    driver: bridge

@@ -1,0 +1,90 @@
+# Prometheus alerting rules
+groups:
+  - name: api_alerts
+    interval: 30s
+    rules:
+      # High error rate
+      - alert: HighErrorRate
+        expr: rate(api_errors_total[5m]) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High API error rate detected"
+          description: "API error rate is {{ $value }} errors/sec for {{ $labels.endpoint }}"
+      
+      # Slow API response
+      - alert: SlowAPIResponse
+        expr: histogram_quantile(0.95, rate(api_request_duration_seconds_bucket[5m])) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Slow API response time"
+          description: "95th percentile response time is {{ $value }}s for {{ $labels.endpoint }}"
+      
+      # Model prediction errors
+      - alert: ModelPredictionErrors
+        expr: rate(api_errors_total{endpoint="predict"}[5m]) > 0.01
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Model prediction errors detected"
+          description: "Model prediction error rate is {{ $value }} errors/sec"
+  
+  - name: system_alerts
+    interval: 30s
+    rules:
+      # High CPU usage
+      - alert: HighCPUUsage
+        expr: 100 - (avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 80
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High CPU usage detected"
+          description: "CPU usage is {{ $value }}% on {{ $labels.instance }}"
+      
+      # High memory usage
+      - alert: HighMemoryUsage
+        expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 85
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High memory usage detected"
+          description: "Memory usage is {{ $value }}% on {{ $labels.instance }}"
+      
+      # Disk space low
+      - alert: DiskSpaceLow
+        expr: (node_filesystem_avail_bytes / node_filesystem_size_bytes) * 100 < 15
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Disk space running low"
+          description: "Disk space is {{ $value }}% on {{ $labels.instance }}"
+  
+  - name: model_alerts
+    interval: 30s
+    rules:
+      # Model not loaded
+      - alert: ModelNotLoaded
+        expr: model_loaded == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "ML model is not loaded"
+          description: "The ML model failed to load or is unavailable"
+      
+      # Unusual prediction values
+      - alert: UnusualPredictions
+        expr: abs(rate(model_prediction_value_sum[5m]) / rate(model_prediction_value_count[5m]) - 5) > 10
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Unusual prediction values detected"
+          description: "Average prediction value is {{ $value }}, which is outside normal range"
